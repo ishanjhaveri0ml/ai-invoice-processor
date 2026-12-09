@@ -1,0 +1,14 @@
+langchain>=0.3
+langchain-core>=0.3
+langchain-google-genai>=4.0
+pydantic>=2.7
+pytesseract>=0.3.10
+Pillow>=10.0
+pymupdf>=1.24
+pandas>=2.2
+streamlit>=1.50
+flask>=3.0
+python-dotenv>=1.0
+sqlalchemy>=2.0
+psycopg[binary]>=3.2
+python-telegram-bot>=21.0

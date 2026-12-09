@@ -1,0 +1,47 @@
+import os
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+GEMINI_FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.1-flash-lite")
+GEMINI_EMBEDDING_MODEL = os.getenv("GEMINI_EMBEDDING_MODEL", "models/gemini-embedding-001")
+DB_PATH = os.getenv("INVOICE_DB_PATH", "invoices.db")
+SQLITE_URL = f"sqlite:///{DB_PATH}"
+
+
+def _normalize_db_url(url: str) -> str:
+    """Neon gives postgres:// or postgresql:// URLs; SQLAlchemy needs the psycopg driver."""
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix):]
+    return url
+
+
+# Hosted Postgres (e.g. Neon free tier). Unset -> local SQLite file at DB_PATH.
+DATABASE_URL = _normalize_db_url(os.getenv("DATABASE_URL", "").strip()) or SQLITE_URL
+# If DATABASE_URL can't be reached at startup, use SQLite instead of failing.
+DB_FALLBACK_TO_SQLITE = os.getenv("DB_FALLBACK_TO_SQLITE", "false").lower() in ("1", "true", "yes")
+
+# Telegram bot (token from @BotFather). Optional allowlist of numeric Telegram user ids.
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+TELEGRAM_ALLOWED_USERS = {
+    int(u) for u in os.getenv("TELEGRAM_ALLOWED_USERS", "").replace(" ", "").split(",") if u
+}
+TESSERACT_CMD = os.getenv("TESSERACT_CMD")
+# Optional: "low" answers faster, "high" thinks longer. Unset uses the model's default
+# (full thinking). Applies to GEMINI_MODEL.
+GEMINI_THINKING_LEVEL = os.getenv("GEMINI_THINKING_LEVEL") or None
+# Give up on a single model request after this long (then the fallback model is tried).
+# Generous so full thinking on long invoices isn't cut off.
+LLM_TIMEOUT_SECONDS = float(os.getenv("LLM_TIMEOUT_SECONDS", "180"))
+# When both models return 503 "high demand", retry the whole primary -> fallback chain.
+# Total attempts (1 = no retry); waits grow from the initial value with jitter, max 60s.
+LLM_RETRY_ATTEMPTS = int(os.getenv("LLM_RETRY_ATTEMPTS", "4"))
+LLM_RETRY_INITIAL_WAIT_SECONDS = float(os.getenv("LLM_RETRY_INITIAL_WAIT_SECONDS", "5"))
+
+# Max characters of raw document text sent to the LLM for extraction.
+MAX_TEXT_CHARS = 15000
+# A PDF page with less embedded text than this is treated as scanned and OCR'd.
+MIN_PDF_TEXT_CHARS = 30

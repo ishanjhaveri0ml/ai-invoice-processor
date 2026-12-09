@@ -1,0 +1,16 @@
+.neon
+
+# Secrets and local config
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+
+# Local data
+*.db
+*.sqlite3
+
+# Python
+.venv/
+__pycache__/
+*.pyc
