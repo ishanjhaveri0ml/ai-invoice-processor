@@ -4,6 +4,25 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+
+def _load_streamlit_secrets() -> None:
+    """On Streamlit Community Cloud, settings live in st.secrets. Copy the top-level ones into
+    the environment (without overriding real env vars) so every os.getenv below sees them."""
+    try:
+        import streamlit as st
+        from streamlit.runtime import exists as in_streamlit
+
+        if not in_streamlit():
+            return
+        for key, value in st.secrets.items():
+            if isinstance(value, (str, int, float, bool)):
+                os.environ.setdefault(key, str(value))
+    except Exception:  # no secrets file, or Streamlit not installed: nothing to load
+        pass
+
+
+_load_streamlit_secrets()
+
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
 GEMINI_FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.1-flash-lite")
 GEMINI_EMBEDDING_MODEL = os.getenv("GEMINI_EMBEDDING_MODEL", "models/gemini-embedding-001")
