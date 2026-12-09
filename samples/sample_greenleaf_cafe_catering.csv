@@ -1,0 +1,3 @@
+note,vendor,customer,invoice_number,invoice_date,due_date,currency,description,quantity,unit_price,amount,subtotal,tax,total
+SAMPLE - FOR TESTING. Fictional invoice; all names and numbers are invented.,GreenLeaf Cafe & Catering (Sample Co.),Mumbai Fashion House (Sample Co.),GLC-0412,2026-11-28,2026-11-28,INR,Team lunch buffet (per head),35,420.0,14700.0,17850.0,892.5,18742.5
+SAMPLE - FOR TESTING. Fictional invoice; all names and numbers are invented.,GreenLeaf Cafe & Catering (Sample Co.),Mumbai Fashion House (Sample Co.),GLC-0412,2026-11-28,2026-11-28,INR,"Tea & snacks, evening",35,90.0,3150.0,17850.0,892.5,18742.5

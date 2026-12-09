@@ -41,6 +41,12 @@ LLM_TIMEOUT_SECONDS = float(os.getenv("LLM_TIMEOUT_SECONDS", "180"))
 LLM_RETRY_ATTEMPTS = int(os.getenv("LLM_RETRY_ATTEMPTS", "4"))
 LLM_RETRY_INITIAL_WAIT_SECONDS = float(os.getenv("LLM_RETRY_INITIAL_WAIT_SECONDS", "5"))
 
+# Public demo (e.g. Streamlit Community Cloud): shows a notice, hides Delete, and caps usage
+# so anonymous visitors can't wipe the sample data or burn the Gemini free quota.
+DEMO_MODE = os.getenv("DEMO_MODE", "false").lower() in ("1", "true", "yes")
+DEMO_DAILY_UPLOAD_LIMIT = int(os.getenv("DEMO_DAILY_UPLOAD_LIMIT", "20"))  # all visitors, per UTC day
+DEMO_SESSION_QUESTION_LIMIT = int(os.getenv("DEMO_SESSION_QUESTION_LIMIT", "10"))  # per browser session
+
 # Max characters of raw document text sent to the LLM for extraction.
 MAX_TEXT_CHARS = 15000
 # A PDF page with less embedded text than this is treated as scanned and OCR'd.

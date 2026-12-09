@@ -1,0 +1,4 @@
+note,vendor,customer,invoice_number,invoice_date,due_date,currency,description,quantity,unit_price,amount,subtotal,tax,total
+SAMPLE - FOR TESTING. Fictional invoice; all names and numbers are invented.,TekGear Electronics (Sample Co.),Navkar Garments (Sample Co.),TG-24-6619,2026-08-22,2026-09-21,INR,"Laptop 14in, 16 GB RAM, 512 GB SSD",3,58900.0,176700.0,192095.0,34577.1,226672.1
+SAMPLE - FOR TESTING. Fictional invoice; all names and numbers are invented.,TekGear Electronics (Sample Co.),Navkar Garments (Sample Co.),TG-24-6619,2026-08-22,2026-09-21,INR,Wireless mouse,3,799.0,2397.0,192095.0,34577.1,226672.1
+SAMPLE - FOR TESTING. Fictional invoice; all names and numbers are invented.,TekGear Electronics (Sample Co.),Navkar Garments (Sample Co.),TG-24-6619,2026-08-22,2026-09-21,INR,USB-C docking station,2,6499.0,12998.0,192095.0,34577.1,226672.1

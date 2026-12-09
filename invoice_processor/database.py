@@ -311,6 +311,16 @@ def all_invoices_with_items(user_id: Optional[str] = None) -> list[dict]:
     return invoices
 
 
+def count_invoices_since(since: datetime) -> int:
+    """Invoices processed at or after `since` (naive UTC, matching how created_at is stored)."""
+    with connect() as conn:
+        # SQLite stores created_at as 'YYYY-MM-DD HH:MM:SS' text, so compare as text there.
+        value = since if conn.dialect.name == "postgresql" else since.strftime("%Y-%m-%d %H:%M:%S")
+        return conn.execute(
+            text("SELECT COUNT(*) FROM invoices WHERE created_at >= :since"), {"since": value}
+        ).scalar_one()
+
+
 def _round(rows: list[dict]) -> list[dict]:
     for r in rows:
         if r.get("total") is not None:

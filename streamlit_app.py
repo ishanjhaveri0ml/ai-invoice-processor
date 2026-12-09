@@ -3,6 +3,7 @@
 Run: streamlit run streamlit_app.py
 """
 import html
+from datetime import datetime, timezone
 from pathlib import Path
 
 import altair as alt
@@ -213,6 +214,12 @@ def rag():
     return get_rag()
 
 
+def demo_uploads_left() -> int:
+    """Uploads still allowed today (UTC) in demo mode, shared by all visitors."""
+    midnight = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=None)
+    return max(0, config.DEMO_DAILY_UPLOAD_LIMIT - database.count_invoices_since(midnight))
+
+
 # --------------------------------------------------------------------------- pages
 
 
@@ -363,6 +370,15 @@ def upload_page() -> None:
         st.caption(f"Model: {config.GEMINI_MODEL} (fallback {config.GEMINI_FALLBACK_MODEL})")
 
     with main:
+        uploads_left = demo_uploads_left() if config.DEMO_MODE else None
+        if uploads_left == 0:
+            st.warning(
+                "The public demo has reached today's upload limit, which protects the free AI quota. "
+                "Please come back tomorrow, or explore the sample invoices and *Ask AI* in the meantime.",
+                icon=":material/hourglass_top:",
+            )
+        elif uploads_left is not None:
+            st.caption(f"Demo: {uploads_left} upload{'s' if uploads_left != 1 else ''} left today across all visitors.")
         with st.container(border=True):
             files = st.file_uploader(
                 "Invoice files",
@@ -371,7 +387,12 @@ def upload_page() -> None:
                 label_visibility="collapsed",
                 key=f"uploader_{st.session_state.get('uploader_key', 0)}",
             )
-            n = len(files or [])
+            files = files or []
+            if uploads_left is not None and len(files) > uploads_left:
+                if uploads_left:
+                    st.caption(f"Only the first {uploads_left} file{'s' if uploads_left != 1 else ''} will be processed today.")
+                files = files[:uploads_left]
+            n = len(files)
             if st.button(
                 f"Process {n} file{'s' if n != 1 else ''}" if n else "Process files",
                 type="primary",
@@ -480,9 +501,10 @@ def records_page() -> None:
     st.markdown("")
     with st.container(border=True):
         invoice_card(inv, show_raw=True)
-        st.markdown("")
-        if st.button("Delete invoice", icon=":material/delete:", key=f"del_{inv['id']}"):
-            confirm_delete(inv["id"], inv["vendor_name"])
+        if not config.DEMO_MODE:  # visitors to the public demo can't remove the sample data
+            st.markdown("")
+            if st.button("Delete invoice", icon=":material/delete:", key=f"del_{inv['id']}"):
+                confirm_delete(inv["id"], inv["vendor_name"])
 
 
 @st.dialog("Delete invoice")
@@ -530,10 +552,20 @@ def ask_page() -> None:
             if msg.get("sources"):
                 st.caption("Sources: " + ", ".join(f"Invoice #{i}" for i in msg["sources"]))
 
-    question = st.chat_input("Ask about vendors, totals, due dates…")
+    asked = st.session_state.get("questions_asked", 0)
+    out_of_questions = config.DEMO_MODE and asked >= config.DEMO_SESSION_QUESTION_LIMIT
+    if out_of_questions:
+        st.info(
+            f"You've used this demo's {config.DEMO_SESSION_QUESTION_LIMIT} questions for this session. "
+            "The limit protects the free AI quota. Thanks for trying it!",
+            icon=":material/info:",
+        )
+        st.session_state.pop("pending_question", None)
+    question = st.chat_input("Ask about vendors, totals, due dates…", disabled=out_of_questions)
     question = question or st.session_state.pop("pending_question", None)
-    if not question:
+    if not question or out_of_questions:
         return
+    st.session_state["questions_asked"] = asked + 1
 
     history.append({"role": "user", "content": question})
     with st.chat_message("user", avatar=":material/person:"):
@@ -574,6 +606,14 @@ with st.sidebar:
         f'<div class="status-row"><span>Vendors</span><b>{s["vendor_count"]:,}</b></div>'
         f'<div class="status-row"><span>Model</span><b>{esc(config.GEMINI_MODEL)}</b></div>',
         unsafe_allow_html=True,
+    )
+
+if config.DEMO_MODE:
+    st.info(
+        "**Public demo.** It's pre-loaded with sample invoices. Please don't upload real or sensitive "
+        "documents, because uploads are visible to other visitors. Daily usage is capped to protect "
+        "the free AI quota.",
+        icon=":material/science:",
     )
 
 nav.run()

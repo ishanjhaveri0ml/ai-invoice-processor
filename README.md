@@ -85,7 +85,21 @@ OCR'd, so Poppler isn't needed.
 |---|---|---|
 | Streamlit UI | `streamlit run streamlit_app.py` | http://localhost:8501 |
 | Flask API | `python api.py` | http://127.0.0.1:5000 |
-| Telegram bot | `python telegram_bot.py` | your bot in Telegram |
+| Telegram bot | `python telegram_bot.py` (or double-click `start_bot.bat` on Windows) | your bot in Telegram |
+
+## Public demo mode
+
+To host the Streamlit UI publicly (e.g. on Streamlit Community Cloud), set `DEMO_MODE=true`. Use a
+**separate database** for it (for example a Neon branch that holds only sample data), because the web
+UI shows every invoice. In demo mode:
+
+- a notice asks visitors not to upload real documents
+- the Delete button is hidden, so the sample data stays intact
+- uploads are capped per day for all visitors (`DEMO_DAILY_UPLOAD_LIMIT`, default 20)
+- questions are capped per browser session (`DEMO_SESSION_QUESTION_LIMIT`, default 10)
+
+`packages.txt` installs Tesseract on Streamlit Community Cloud. The `samples/` folder has fictional
+invoices (PDF, photo, CSV) to try the app with.
 
 ## API
 
