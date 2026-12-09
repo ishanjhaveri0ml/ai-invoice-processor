@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Invoice Intelligence</title>
+<meta name="description" content="An AI pipeline that reads invoices (PDF, photo, CSV), extracts structured data with Gemini, stores it in Postgres and answers spending questions with RAG. Telegram bot, Streamlit UI and Flask API.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#F7F8FA; --surface:#FFFFFF; --surface-2:#EEF2F7; --text:#0F172A; --muted:#5B6678;
+  --border:#E2E8F0; --accent:#2563EB; --accent-soft:#DBEAFE; --accent-text:#1D4ED8;
+  --ok:#15803D; --code-bg:#0F172A; --code-text:#E2E8F0; --shadow:0 1px 2px rgba(15,23,42,.06),0 8px 24px rgba(15,23,42,.06);
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#0B1120; --surface:#111A2E; --surface-2:#18233B; --text:#E5EAF3; --muted:#94A3B8;
+    --border:#22304D; --accent:#60A5FA; --accent-soft:#172554; --accent-text:#93C5FD;
+    --ok:#4ADE80; --code-bg:#070C18; --code-text:#E2E8F0; --shadow:none;
+  }
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.65 Inter,system-ui,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+a{color:var(--accent-text)}
+code,pre{font-family:"JetBrains Mono",ui-monospace,Consolas,monospace}
+.wrap{max-width:1040px;margin:0 auto;padding:0 20px}
+
+/* nav */
+nav{position:sticky;top:0;z-index:10;background:color-mix(in srgb,var(--bg) 85%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}
+nav .wrap{display:flex;align-items:center;justify-content:space-between;height:60px;gap:16px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;text-decoration:none;color:var(--text)}
+.brand svg{flex:none}
+.navlinks{display:flex;gap:22px;font-size:14px}
+.navlinks a{color:var(--muted);text-decoration:none}
+.navlinks a:hover{color:var(--text)}
+@media (max-width:640px){.navlinks{display:none}}
+
+/* hero */
+.hero{padding:72px 0 56px}
+.eyebrow{display:inline-block;font-size:13px;font-weight:600;color:var(--accent-text);background:var(--accent-soft);padding:4px 12px;border-radius:999px;margin-bottom:18px}
+h1{font-size:clamp(34px,6vw,56px);line-height:1.08;letter-spacing:-.03em;margin:0 0 18px;font-weight:800;max-width:780px}
+.lede{font-size:clamp(17px,2.2vw,20px);color:var(--muted);max-width:680px;margin:0 0 30px}
+.btns{display:flex;flex-wrap:wrap;gap:12px}
+.btn{display:inline-flex;align-items:center;gap:8px;padding:12px 20px;border-radius:10px;font-weight:600;font-size:15px;text-decoration:none;border:1px solid var(--border);color:var(--text);background:var(--surface)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+@media (prefers-color-scheme: dark){.btn.primary{color:#0B1120}}
+.btn:hover{transform:translateY(-1px)}
+.stack{display:flex;flex-wrap:wrap;gap:8px;margin-top:34px}
+.chip{font-size:13px;padding:5px 11px;border-radius:8px;background:var(--surface);border:1px solid var(--border);color:var(--muted)}
+
+/* sections */
+section{padding:56px 0;border-top:1px solid var(--border)}
+h2{font-size:clamp(26px,3.6vw,34px);letter-spacing:-.02em;margin:0 0 10px}
+.sub{color:var(--muted);margin:0 0 34px;max-width:640px}
+.grid{display:grid;gap:16px}
+.g3{grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
+.g2{grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:22px;box-shadow:var(--shadow)}
+.card h3{margin:0 0 6px;font-size:17px}
+.card p{margin:0;color:var(--muted);font-size:15px}
+.icon{width:38px;height:38px;border-radius:10px;background:var(--accent-soft);color:var(--accent-text);display:grid;place-items:center;margin-bottom:14px}
+
+/* pipeline diagram */
+.flow{display:grid;grid-template-columns:repeat(5,1fr);gap:0;align-items:stretch;margin-top:8px}
+.step{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:16px;position:relative;box-shadow:var(--shadow)}
+.step .n{font:500 12px "JetBrains Mono",monospace;color:var(--accent-text)}
+.step b{display:block;margin:4px 0 4px;font-size:15px}
+.step span{display:block;font-size:13px;color:var(--muted);line-height:1.5}
+.arrow{display:flex;align-items:center;justify-content:center;color:var(--muted)}
+.flow{grid-template-columns:1fr 28px 1fr 28px 1fr 28px 1fr 28px 1fr}
+@media (max-width:860px){
+  .flow{grid-template-columns:1fr}
+  .arrow{height:26px;transform:rotate(90deg)}
+}
+
+/* code */
+pre{background:var(--code-bg);color:var(--code-text);border-radius:12px;padding:18px 20px;overflow-x:auto;font-size:13.5px;line-height:1.6;margin:0}
+.k{color:#93C5FD}.s{color:#86EFAC}.c{color:#64748B}.n2{color:#FCA5A5}
+
+/* decisions */
+.dec{display:grid;grid-template-columns:auto 1fr;gap:14px;align-items:start}
+.dec .tag{font:600 11px Inter,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--ok);border:1px solid currentColor;border-radius:6px;padding:2px 7px;margin-top:3px;white-space:nowrap}
+
+/* interfaces */
+.cmds{list-style:none;padding:0;margin:12px 0 0;display:grid;gap:6px;font-size:14px}
+.cmds code{background:var(--surface-2);padding:1px 6px;border-radius:5px;font-size:13px}
+
+footer{border-top:1px solid var(--border);padding:34px 0 48px;color:var(--muted);font-size:14px}
+footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px}
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="wrap">
+    <a class="brand" href="#top" aria-label="Invoice Intelligence home">
+      <svg width="30" height="30" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="9" fill="#2563EB"/><path d="M11 9h14v18l-2.5-1.6L20 27l-2.5-1.6L15 27l-2.5-1.6L11 27z" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><path d="M14.5 14h7M14.5 18h7M14.5 22h4" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg>
+      Invoice Intelligence
+    </a>
+    <div class="navlinks">
+      <a href="#how">How it works</a>
+      <a href="#features">Features</a>
+      <a href="#engineering">Engineering</a>
+      <a href="https://github.com/ishanjhaveri0ml/ai-invoice-processor">GitHub</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap">
+    <span class="eyebrow">Portfolio project · AI document processing</span>
+    <h1>Send a photo of a bill. Get structured data and answers.</h1>
+    <p class="lede">An end-to-end pipeline that reads invoices from PDFs, phone photos and CSVs, extracts every field with an LLM, stores them in Postgres, and answers questions like <em>“How much did I spend with Acme in March?”</em>, from Telegram, a web dashboard or a REST API.</p>
+    <div class="btns">
+      <a class="btn primary" href="https://github.com/ishanjhaveri0ml/ai-invoice-processor">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0C17.3 4.7 18.3 5 18.3 5c.7 1.7.2 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .5z"/></svg>
+        View the code
+      </a>
+      <a class="btn" href="#how">How it works ↓</a>
+    </div>
+    <div class="stack" aria-label="Tech stack">
+      <span class="chip">Python</span><span class="chip">LangChain</span><span class="chip">Google Gemini</span><span class="chip">Pydantic</span><span class="chip">RAG / embeddings</span><span class="chip">Tesseract OCR</span><span class="chip">PyMuPDF</span><span class="chip">SQLAlchemy</span><span class="chip">Neon Postgres</span><span class="chip">Telegram Bot API</span><span class="chip">Streamlit</span><span class="chip">Flask</span>
+    </div>
+  </div>
+</header>
+
+<section id="how">
+  <div class="wrap">
+    <h2>How it works</h2>
+    <p class="sub">One pipeline, shared by three front ends. Every step is a small, separately testable module in <code>invoice_processor/</code>.</p>
+    <div class="flow">
+      <div class="step"><span class="n">01</span><b>Ingest</b><span>Telegram upload, Streamlit file drop or <code>POST /invoices</code></span></div>
+      <div class="arrow" aria-hidden="true">→</div>
+      <div class="step"><span class="n">02</span><b>Read text</b><span>PDF text layer; scanned pages and photos go through OCR; CSVs parsed directly</span></div>
+      <div class="arrow" aria-hidden="true">→</div>
+      <div class="step"><span class="n">03</span><b>Extract</b><span>Gemini returns a validated Pydantic schema plus a plain-English summary</span></div>
+      <div class="arrow" aria-hidden="true">→</div>
+      <div class="step"><span class="n">04</span><b>Store</b><span>Invoices and line items in Neon Postgres, with a local SQLite fallback</span></div>
+      <div class="arrow" aria-hidden="true">→</div>
+      <div class="step"><span class="n">05</span><b>Ask</b><span>RAG: embeddings find the relevant invoices, SQL stats add the totals, Gemini answers</span></div>
+    </div>
+  </div>
+</section>
+
+<section id="features">
+  <div class="wrap">
+    <h2>What it does</h2>
+    <p class="sub">Built to handle real, messy input: a blurry phone photo of a bill works as well as a clean PDF export.</p>
+    <div class="grid g3">
+      <div class="card">
+        <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg></div>
+        <h3>Any invoice format</h3><p>PDFs with or without a text layer, JPG/PNG photos and CSV exports. Scanned PDF pages are rendered and OCR’d automatically.</p>
+      </div>
+      <div class="card">
+        <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg></div>
+        <h3>Structured extraction</h3><p>Vendor, customer, dates, currency, subtotal, tax, total and every line item, validated against a typed schema, never free text.</p>
+      </div>
+      <div class="card">
+        <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
+        <h3>Ask in plain English</h3><p>Questions over all your invoices, answered by retrieval-augmented generation, with the source invoice IDs returned alongside the answer.</p>
+      </div>
+      <div class="card">
+        <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></svg></div>
+        <h3>Telegram bot</h3><p>Snap a bill, send it, get a summary back. Each Telegram user only sees their own invoices, and an allow-list keeps the bot private.</p>
+      </div>
+      <div class="card">
+        <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg></div>
+        <h3>Web dashboard</h3><p>A Streamlit UI to upload and inspect invoices, see spending KPIs and top-vendor charts, and chat with your data.</p>
+      </div>
+      <div class="card">
+        <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg></div>
+        <h3>REST API</h3><p>A Flask API to process, list, filter, fetch and delete invoices, get stats and run questions, ready for other apps to build on.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="schema">
+  <div class="wrap grid g2" style="align-items:center">
+    <div>
+      <h2>LLM output you can trust</h2>
+      <p class="sub" style="margin-bottom:16px">Instead of parsing free-form model text, the model is bound to a Pydantic schema through LangChain’s structured output. Every invoice comes back as typed fields or <code>null</code>, never a guess.</p>
+      <p class="sub" style="margin:0">The prompt tells the model the text came from OCR and may be noisy, to use only what’s present, and to normalise dates to ISO and amounts to plain numbers.</p>
+    </div>
+    <pre aria-label="Invoice schema excerpt"><span class="k">class</span> <span class="n2">InvoiceData</span>(BaseModel):
+    invoice_number: Optional[str] = <span class="k">None</span>
+    vendor_name:    Optional[str] = <span class="k">None</span>
+    customer_name:  Optional[str] = <span class="k">None</span>
+    invoice_date:   Optional[str]  <span class="c"># YYYY-MM-DD</span>
+    due_date:       Optional[str]  <span class="c"># YYYY-MM-DD</span>
+    currency:       Optional[str]  <span class="c"># ISO 4217</span>
+    subtotal:       Optional[float] = <span class="k">None</span>
+    tax:            Optional[float] = <span class="k">None</span>
+    total:          Optional[float] = <span class="k">None</span>
+    line_items: list[LineItem] = []
+    summary: str  <span class="c"># 2-3 sentence plain-English</span>
+
+chain = PROMPT | llm.with_structured_output(InvoiceData)</pre>
+  </div>
+</section>
+
+<section id="engineering">
+  <div class="wrap">
+    <h2>Engineering decisions</h2>
+    <p class="sub">Built entirely on free tiers, so the interesting work was making it reliable when those free services aren’t.</p>
+    <div class="grid g2">
+      <div class="card dec"><span class="tag">Resilience</span><div><h3>Model fallback + retry</h3><p>Free-tier Gemini often returns 503 “high demand”. Requests fall back from the main model to a lighter one; if both are overloaded, the whole chain retries with exponential backoff and jitter. Quota errors (429) skip the retry, since waiting won’t help.</p></div></div>
+      <div class="card dec"><span class="tag">Resilience</span><div><h3>Database fallback</h3><p>Uses serverless Neon Postgres in production. If it can’t be reached at startup, the app logs a warning and keeps working on local SQLite; a migration script later copies those invoices across without duplicates.</p></div></div>
+      <div class="card dec"><span class="tag">Security</span><div><h3>Per-user data isolation</h3><p>Every query from the Telegram bot is scoped to the sender’s ID, so users can only list, view or delete their own invoices. An allow-list protects the shared API quota.</p></div></div>
+      <div class="card dec"><span class="tag">Cost</span><div><h3>Lazy, incremental indexing</h3><p>Embeddings are created only for invoices not yet indexed, the first time a question needs them, keeping free-tier embedding calls to a minimum.</p></div></div>
+      <div class="card dec"><span class="tag">Design</span><div><h3>One core, three interfaces</h3><p>The bot, dashboard and API are thin layers over the same <code>invoice_processor</code> package, so a fix in extraction or storage reaches every front end at once.</p></div></div>
+      <div class="card dec"><span class="tag">Accuracy</span><div><h3>Hybrid answers</h3><p>LLMs are bad at arithmetic, so totals and counts come from SQL aggregates and are handed to the model as facts, while retrieval supplies the matching invoices.</p></div></div>
+    </div>
+  </div>
+</section>
+
+<section id="interfaces">
+  <div class="wrap grid g2">
+    <div class="card">
+      <h3>Telegram commands</h3>
+      <ul class="cmds">
+        <li>Send a <b>photo, PDF, image or CSV</b> → processed and summarised</li>
+        <li>Send any <b>text</b> → answered from your invoices</li>
+        <li><code>/list [vendor]</code> recent invoices</li>
+        <li><code>/invoice &lt;id&gt;</code> full details and line items</li>
+        <li><code>/delete &lt;id&gt;</code> remove one</li>
+        <li><code>/stats</code> totals by currency, top vendors</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>REST API</h3>
+      <ul class="cmds">
+        <li><code>POST /invoices</code> upload and process a file</li>
+        <li><code>GET /invoices</code> list, filter by vendor and date</li>
+        <li><code>GET /invoices/&lt;id&gt;</code> one invoice with line items</li>
+        <li><code>DELETE /invoices/&lt;id&gt;</code> remove one</li>
+        <li><code>GET /stats</code> counts, totals, top vendors</li>
+        <li><code>POST /query</code> RAG answer + source invoice IDs</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span>Built by Ishan Jhaveri</span>
+    <a href="https://github.com/ishanjhaveri0ml/ai-invoice-processor">github.com/ishanjhaveri0ml/ai-invoice-processor</a>
+  </div>
+</footer>
+
+</body>
+</html>
