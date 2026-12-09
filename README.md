@@ -1,5 +1,9 @@
 # AI-Powered Invoice Processing System
 
+**[Try the live demo](https://smart-invoice-ocr.streamlit.app/)** · [Project page](https://ishanjhaveri0ml.github.io/ai-invoice-processor/) · [Sample invoices to try](samples/)
+
+> The live demo runs on free tiers with sample data only. It may take ~30 s to wake up, and daily usage is capped.
+
 Extracts, summarizes and stores invoice data from **PDFs, images and CSVs** using OCR
 (pytesseract), LangChain and Google Gemini (free tier). A RAG pipeline answers financial questions over
 the stored invoices. Results live in **Neon Postgres** (free tier) or local SQLite. You can use
