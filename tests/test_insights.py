@@ -31,7 +31,7 @@ ROWS = [
         due="2026-12-15"),
     inv(6, "purchase", 20000, "2026-12-01", vendor="City Estates", category="Rent", number="R-12"),
     inv(7, "purchase", 6000, "2026-12-03", vendor="AdWorks", category="Marketing & ads",
-        items=[("Instagram ads – Kurta campaign", "Kurta", None, 6000)]),
+        items=[("Instagram ads – Kurta campaign", "Instagram Ads", None, 6000)]),
     # Sales (money in), Navkar is the seller
     inv(8, "sale", 50000, "2026-12-10", vendor="Navkar Garments", customer="Shop A",
         items=[("Cotton Kurta (M)", "Kurta", 50, 40000), ("Silk Scarf", "Scarf", 20, 10000)]),

@@ -223,8 +223,23 @@ def product_returns(items: pd.DataFrame, budgets: pd.DataFrame, currency: str,
 
     ad_lines = items[(items["direction"] == "purchase") & (items["category"] == MARKETING)
                      & (items["currency"] == currency)]
-    ad_lines = in_range(ad_lines).dropna(subset=["amount"])
-    ad_lines = ad_lines[ad_lines["key"].isin(set(revenue.index) | set(budget_spend.index))]
+    ad_lines = in_range(ad_lines).dropna(subset=["amount"]).copy()
+    # An ad line belongs to a product when its product name matches, or when the product's
+    # name appears in the line's text ("Instagram ads - Cotton Kurta campaign"). Longest
+    # names are tried first so "Silk Saree Premium" beats "Silk Saree".
+    known = sorted(set(revenue.index) | set(budget_spend.index), key=len, reverse=True)
+
+    def owner(row) -> Optional[str]:
+        if row["key"] in known:
+            return row["key"]
+        text = f"{row['description'] or ''} {row['product'] or ''}".lower()
+        return next((k for k in known if k and k in text), None)
+
+    if not ad_lines.empty:
+        ad_lines["key"] = ad_lines.apply(owner, axis=1)
+        ad_lines = ad_lines.dropna(subset=["key"])
+        names = {**revenue["product"].to_dict(), **budget_spend["product"].to_dict()}
+        ad_lines["product"] = ad_lines["key"].map(names)
     bill_spend = ad_lines.groupby("key").agg(product=("product", "first"), ad_bills=("amount", "sum"))
 
     out = (revenue.join(budget_spend.rename(columns={"product": "product_b"}), how="outer")
