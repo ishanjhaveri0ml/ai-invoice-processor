@@ -1,0 +1,3 @@
+note,vendor,customer,invoice_number,invoice_date,due_date,currency,description,quantity,unit_price,amount,subtotal,tax,total
+SAMPLE - FOR TESTING. Fictional invoice; all names and numbers are invented.,Navkar Garments (Sample Co.),Shree Boutique (Sample Co.),NG-S-1101,2026-11-12,2026-12-12,INR,"Cotton Kurta (M, Indigo)",40,850.0,34000.0,59200.0,2960.0,62160.0
+SAMPLE - FOR TESTING. Fictional invoice; all names and numbers are invented.,Navkar Garments (Sample Co.),Shree Boutique (Sample Co.),NG-S-1101,2026-11-12,2026-12-12,INR,Silk Saree (Banarasi),6,4200.0,25200.0,59200.0,2960.0,62160.0

@@ -1,7 +1,7 @@
 """LangChain + Google Gemini: structured invoice extraction and summarization."""
 import logging
 from functools import lru_cache
-from typing import Optional
+from typing import Literal, Optional
 
 from google.genai.errors import ServerError
 from langchain_core.prompts import ChatPromptTemplate
@@ -12,8 +12,22 @@ from . import config
 
 log = logging.getLogger(__name__)
 
+# Spending categories for purchase bills. Keep in sync with insights charts.
+CATEGORIES = (
+    "Raw materials", "Inventory", "Marketing & ads", "Rent", "Utilities", "Salaries",
+    "Travel", "Software", "Logistics", "Professional services", "Taxes & fees", "Other",
+)
+Category = Literal[CATEGORIES]  # type: ignore[valid-type]
+
+
 class LineItem(BaseModel):
     description: str = Field(description="What was billed")
+    product: Optional[str] = Field(
+        None,
+        description="Short normalised product or service name without size, colour, SKU or "
+        "batch details, so the same product always gets the same name "
+        "(e.g. 'Cotton T-Shirt (M, Blue) SKU-112' -> 'Cotton T-Shirt').",
+    )
     quantity: Optional[float] = None
     unit_price: Optional[float] = None
     amount: Optional[float] = Field(None, description="Line total")
@@ -29,6 +43,14 @@ class InvoiceData(BaseModel):
     subtotal: Optional[float] = None
     tax: Optional[float] = None
     total: Optional[float] = Field(None, description="Grand total payable")
+    direction: Optional[Literal["sale", "purchase"]] = Field(
+        None,
+        description="'sale' if OUR business is the seller/issuer (money coming in), "
+        "'purchase' if OUR business is the buyer (a bill we pay). Null if unclear.",
+    )
+    category: Optional[Category] = Field(
+        None, description="Main spending category of the invoice (what the money is for)."
+    )
     line_items: list[LineItem] = Field(default_factory=list)
     summary: str = Field(
         description="2-3 sentence plain-English summary: who billed whom, for what, "
@@ -100,8 +122,39 @@ def invoice_extractor():
     return _with_fallback(lambda m: m.with_structured_output(InvoiceData))
 
 
+def _norm(name: Optional[str]) -> str:
+    return "".join(ch for ch in (name or "").lower() if ch.isalnum())
+
+
+def _same_business(name: Optional[str], business: str) -> bool:
+    """'Navkar Garments Pvt. Ltd.' matches 'Navkar Garments' (letters and digits only)."""
+    n, b = _norm(name), _norm(business)
+    return len(n) >= 3 and len(b) >= 3 and (b in n or n in b)
+
+
+def guess_direction(
+    vendor_name: Optional[str], customer_name: Optional[str], model_guess: Optional[str] = None
+) -> str:
+    """A name match on MY_BUSINESS_NAME wins; else the model's guess; else 'purchase'."""
+    business = config.MY_BUSINESS_NAME
+    if _same_business(vendor_name, business):
+        return "sale"
+    if _same_business(customer_name, business):
+        return "purchase"
+    return model_guess or "purchase"
+
+
 def extract_invoice(text: str, source_type: str) -> InvoiceData:
     chain = EXTRACTION_PROMPT | invoice_extractor()
-    return chain.invoke(
-        {"source_type": source_type, "text": text[: config.MAX_TEXT_CHARS]}
-    )
+    data = chain.invoke({
+        "source_type": source_type, "text": text[: config.MAX_TEXT_CHARS],
+        "business_name": config.MY_BUSINESS_NAME or "unknown (treat invoices as purchases)",
+    })
+    data.direction = guess_direction(data.vendor_name, data.customer_name, data.direction)
+    if data.direction == "sale":
+        data.category = None  # categories describe spending only
+    elif not data.category:
+        data.category = "Other"
+    for li in data.line_items:
+        li.product = (li.product or li.description or "").strip() or None
+    return data

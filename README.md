@@ -9,6 +9,10 @@ Extracts, summarizes and stores invoice data from **PDFs, images and CSVs** usin
 the stored invoices. Results live in **Neon Postgres** (free tier) or local SQLite. You can use
 it from a **Telegram bot**, a **Streamlit UI** or a **Flask API**.
 
+It also turns those invoices into **business insights**. Bills you pay are tagged by spending
+category. Invoices you send to customers are tagged as sales, broken down by product. With a
+marketing budget per product, it shows which product earns back the most. See [Insights](#insights).
+
 ```
 Telegram / Streamlit / Flask
         │ file
@@ -64,12 +68,45 @@ In the bot:
 - Send a bill or invoice as a **photo**, a **PDF**, an **image file** or a **CSV**. Photos sent
   "as file" OCR better because Telegram compresses normal photos.
 - Ask any question in plain text, for example *"How much did I spend with Acme in March?"*.
-- Commands: `/list [vendor]`, `/invoice <id>`, `/delete <id>`, `/stats`, `/help`.
+- Commands: `/list [vendor]`, `/invoice <id>`, `/delete <id>`, `/stats`, `/insights`, `/tips`,
+  `/budget <product> <amount> [YYYY-MM]`, `/sale <id>`, `/purchase <id>`, `/help`.
 - Each Telegram user sees only their own invoices. The Streamlit UI and Flask API show every
   invoice (admin view).
 
 PDFs that have a text layer are read directly. Scanned pages are rendered with PyMuPDF and
 OCR'd, so Poppler isn't needed.
+
+## Insights
+
+Set `MY_BUSINESS_NAME` in `.env` to your company name as it's printed on invoices. Each invoice
+is then tagged when it's processed:
+
+- **Sale** (money in): your business is the seller. Each line item becomes a product sold,
+  with a short product name (e.g. "Cotton Kurta (M, Indigo)" becomes "Cotton Kurta"), so
+  sales of the same product add up.
+- **Purchase** (money out): a bill you pay. It gets a spending category such as Rent,
+  Raw materials or Marketing & ads.
+
+A wrong guess can be flipped with one click in the web app, or with `/sale <id>` or
+`/purchase <id>` in the bot.
+
+The **Insights** page (and `/insights` in the bot) shows:
+
+| Section | What you get |
+|---|---|
+| Spending | Spend by category, monthly trend, what changed since last month, likely duplicate or unusually large bills, bills due in the next 14 days |
+| Sales & products | Revenue, units and average price per product, best sellers, monthly sales |
+| Marketing returns | Enter a budget per product per month, or upload a CSV like `samples/sample_marketing_budgets.csv`. Ad bills that name a product also count. ROI = (sales − marketing) ÷ marketing, ranked best to worst |
+| AI tips | One Gemini call turns the numbers into plain-English advice, saved for the rest of the day |
+
+All the numbers are computed with pandas, not AI, so they cost nothing on the free tier.
+Uploading still uses one AI call per invoice, because the new tags come out of the same call.
+
+**Invoices saved before this feature:** run `python backfill_tags.py` once. It tags sale or
+purchase from your business name for free. It then uses one request per invoice on the lighter
+model, 10 at a time, to add categories and product names. Run it again on another day if more
+remain. `--no-ai` uses the line descriptions as product names, and `--dry-run` previews the
+changes without saving.
 
 ## Free tier notes
 
@@ -103,7 +140,9 @@ UI shows every invoice. In demo mode:
 - questions are capped per browser session (`DEMO_SESSION_QUESTION_LIMIT`, default 10)
 
 `packages.txt` installs Tesseract on Streamlit Community Cloud. The `samples/` folder has fictional
-invoices (PDF, photo, CSV) to try the app with.
+invoices (PDF, photo, CSV) to try the app with. `sample_sale_*.csv` are sales invoices from the
+fictional "Navkar Garments", so set `MY_BUSINESS_NAME=Navkar Garments` for the demo.
+`sample_marketing_budgets.csv` can be uploaded on the Insights page.
 
 ## API
 
@@ -114,7 +153,9 @@ invoices (PDF, photo, CSV) to try the app with.
 | GET | `/invoices/<id>?raw_text=true` | One invoice with its line items |
 | POST | `/invoices` (multipart `file`) | Process and store a new invoice |
 | DELETE | `/invoices/<id>` | Delete an invoice |
-| GET | `/stats` | Counts, totals by currency, top vendors |
+| GET | `/stats` | Counts, spend and sales totals by currency, top vendors and customers |
+| GET | `/insights` | Spend by category, sales by product, marketing returns, unusual and due bills |
+| POST | `/budgets` `{"product", "month": "YYYY-MM", "amount", "currency"?}` | Set a marketing budget |
 | POST | `/query` `{"question": "..."}` | RAG answer plus the source invoice ids |
 
 ```
@@ -131,9 +172,12 @@ invoice_processor/
   llm.py              Pydantic schema + LangChain structured extraction
   database.py         Postgres/SQLite schema and queries (SQLAlchemy Core)
   rag.py              vector index + Gemini answers over invoices
+  insights.py         spending, sales-by-product and marketing ROI maths; AI tips
   pipeline.py         end-to-end process_invoice()
 api.py                Flask API
 streamlit_app.py      Streamlit UI
-telegram_bot.py       Telegram bot (upload, ask, list/view/delete, stats)
+telegram_bot.py       Telegram bot (upload, ask, list/view/delete, stats, insights)
 migrate_sqlite_to_postgres.py   copy invoices.db into Neon
+backfill_tags.py      tag invoices saved before insights existed
+tests/                pytest tests for the insights maths (python -m pytest)
 ```

@@ -35,15 +35,26 @@ SQLITE_SCHEMA = [
         summary        TEXT,
         raw_text       TEXT,
         user_id        TEXT,
+        direction      TEXT NOT NULL DEFAULT 'purchase',
+        category       TEXT,
         created_at     TEXT NOT NULL DEFAULT (datetime('now'))
     )""",
     """CREATE TABLE IF NOT EXISTS line_items (
         id          INTEGER PRIMARY KEY AUTOINCREMENT,
         invoice_id  INTEGER NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
         description TEXT,
+        product     TEXT,
         quantity    REAL,
         unit_price  REAL,
         amount      REAL
+    )""",
+    """CREATE TABLE IF NOT EXISTS marketing_budgets (
+        id       INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id  TEXT,
+        product  TEXT NOT NULL,
+        month    TEXT NOT NULL,
+        amount   REAL NOT NULL,
+        currency TEXT
     )""",
 ]
 
@@ -64,15 +75,26 @@ POSTGRES_SCHEMA = [
         summary        TEXT,
         raw_text       TEXT,
         user_id        TEXT,
+        direction      TEXT NOT NULL DEFAULT 'purchase',
+        category       TEXT,
         created_at     TIMESTAMP NOT NULL DEFAULT (now() AT TIME ZONE 'utc')
     )""",
     """CREATE TABLE IF NOT EXISTS line_items (
         id          SERIAL PRIMARY KEY,
         invoice_id  INTEGER NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
         description TEXT,
+        product     TEXT,
         quantity    DOUBLE PRECISION,
         unit_price  DOUBLE PRECISION,
         amount      DOUBLE PRECISION
+    )""",
+    """CREATE TABLE IF NOT EXISTS marketing_budgets (
+        id       SERIAL PRIMARY KEY,
+        user_id  TEXT,
+        product  TEXT NOT NULL,
+        month    TEXT NOT NULL,
+        amount   DOUBLE PRECISION NOT NULL,
+        currency TEXT
     )""",
 ]
 
@@ -81,11 +103,14 @@ INDEXES = [
     "CREATE INDEX IF NOT EXISTS idx_invoices_date ON invoices(invoice_date)",
     "CREATE INDEX IF NOT EXISTS idx_invoices_user ON invoices(user_id)",
     "CREATE INDEX IF NOT EXISTS idx_line_items_invoice ON line_items(invoice_id)",
+    "CREATE INDEX IF NOT EXISTS idx_invoices_direction ON invoices(direction)",
+    "CREATE INDEX IF NOT EXISTS idx_budgets_user_month ON marketing_budgets(user_id, month)",
 ]
 
 SUMMARY_COLUMNS = (
     "id, file_name, source_type, invoice_number, vendor_name, customer_name, "
-    "invoice_date, due_date, currency, subtotal, tax, total, summary, user_id, created_at"
+    "invoice_date, due_date, currency, subtotal, tax, total, summary, user_id, direction, "
+    "category, created_at"
 )
 
 _engine: Optional[Engine] = None
@@ -131,6 +156,13 @@ def _create_schema(conn: Connection) -> None:
     cols = {c["name"] for c in inspect(conn).get_columns("invoices")}
     if "user_id" not in cols:
         conn.execute(text("ALTER TABLE invoices ADD COLUMN user_id TEXT"))
+    # Databases created before insights lack the sale/purchase tag, category and product.
+    if "direction" not in cols:
+        conn.execute(text("ALTER TABLE invoices ADD COLUMN direction TEXT NOT NULL DEFAULT 'purchase'"))
+    if "category" not in cols:
+        conn.execute(text("ALTER TABLE invoices ADD COLUMN category TEXT"))
+    if "product" not in {c["name"] for c in inspect(conn).get_columns("line_items")}:
+        conn.execute(text("ALTER TABLE line_items ADD COLUMN product TEXT"))
     for stmt in INDEXES:
         conn.execute(text(stmt))
 
@@ -183,10 +215,10 @@ def save_invoice(
             text(
                 """INSERT INTO invoices (file_name, source_type, invoice_number, vendor_name,
                        customer_name, invoice_date, due_date, currency, subtotal, tax, total,
-                       summary, raw_text, user_id)
+                       summary, raw_text, user_id, direction, category)
                    VALUES (:file_name, :source_type, :invoice_number, :vendor_name,
                        :customer_name, :invoice_date, :due_date, :currency, :subtotal, :tax,
-                       :total, :summary, :raw_text, :user_id)
+                       :total, :summary, :raw_text, :user_id, :direction, :category)
                    RETURNING id"""
             ),
             {
@@ -196,18 +228,20 @@ def save_invoice(
                 "due_date": data.due_date, "currency": data.currency,
                 "subtotal": data.subtotal, "tax": data.tax, "total": data.total,
                 "summary": data.summary, "raw_text": raw_text, "user_id": user_id,
+                "direction": data.direction or "purchase", "category": data.category,
             },
         ).scalar_one()
         if data.line_items:
             conn.execute(
                 text(
-                    "INSERT INTO line_items (invoice_id, description, quantity, unit_price, amount) "
-                    "VALUES (:invoice_id, :description, :quantity, :unit_price, :amount)"
+                    "INSERT INTO line_items (invoice_id, description, product, quantity, unit_price, "
+                    "amount) VALUES (:invoice_id, :description, :product, :quantity, "
+                    ":unit_price, :amount)"
                 ),
                 [
                     {
                         "invoice_id": invoice_id, "description": li.description,
-                        "quantity": li.quantity, "unit_price": li.unit_price, "amount": li.amount,
+                        "product": li.product, "quantity": li.quantity, "unit_price": li.unit_price, "amount": li.amount,
                     }
                     for li in data.line_items
                 ],
@@ -263,7 +297,7 @@ def get_invoice(
             return None
         items = conn.execute(
             text(
-                "SELECT description, quantity, unit_price, amount FROM line_items "
+                "SELECT description, product, quantity, unit_price, amount FROM line_items "
                 "WHERE invoice_id = :id ORDER BY id"
             ),
             {"id": invoice_id},
@@ -296,7 +330,7 @@ def all_invoices_with_items(user_id: Optional[str] = None) -> list[dict]:
         items_owner = _owner_clause(user_id, params, "WHERE i.")
         items = conn.execute(
             text(
-                "SELECT li.invoice_id, li.description, li.quantity, li.unit_price, li.amount "
+                "SELECT li.invoice_id, li.description, li.product, li.quantity, li.unit_price, li.amount "
                 f"FROM line_items li JOIN invoices i ON i.id = li.invoice_id {items_owner} "
                 "ORDER BY li.id"
             ),
@@ -329,42 +363,148 @@ def _round(rows: list[dict]) -> list[dict]:
 
 
 def stats(user_id: Optional[str] = None) -> dict:
+    """Counts for all invoices; money totals split into spend (purchases) and sales."""
     params: dict = {}
     where = _owner_clause(user_id, params, "WHERE ")
     and_owner = _owner_clause(user_id, params, " AND ")
+
+    def by_currency(conn, direction: str) -> list[dict]:
+        # SUM is rounded in Python: Postgres has no ROUND(double precision, int).
+        return _round([
+            _clean(r)
+            for r in conn.execute(
+                text(
+                    "SELECT COALESCE(currency, 'UNKNOWN') AS currency, COUNT(*) AS invoices, "
+                    f"SUM(total) AS total FROM invoices WHERE direction = :dir{and_owner} "
+                    "GROUP BY COALESCE(currency, 'UNKNOWN') "
+                    "ORDER BY (SUM(total) IS NULL), SUM(total) DESC"
+                ),
+                {**params, "dir": direction},
+            )
+        ])
+
+    def top_parties(conn, column: str, direction: str) -> list[dict]:
+        return _round([
+            _clean(r)
+            for r in conn.execute(
+                text(
+                    f"SELECT {column}, currency, COUNT(*) AS invoices, SUM(total) AS total "
+                    f"FROM invoices WHERE {column} IS NOT NULL AND direction = :dir{and_owner} "
+                    f"GROUP BY {column}, currency "
+                    "ORDER BY (SUM(total) IS NULL), SUM(total) DESC LIMIT 10"
+                ),
+                {**params, "dir": direction},
+            )
+        ])
+
     with connect() as conn:
         overall = _clean(
             conn.execute(
                 text(
-                    "SELECT COUNT(*) AS invoice_count, COUNT(DISTINCT vendor_name) AS vendor_count "
+                    "SELECT COUNT(*) AS invoice_count, COUNT(DISTINCT vendor_name) AS vendor_count, "
+                    "SUM(CASE WHEN direction = 'sale' THEN 1 ELSE 0 END) AS sales_count "
                     f"FROM invoices {where}"
                 ),
                 params,
             ).fetchone()
         )
-        # SUM is rounded in Python: Postgres has no ROUND(double precision, int).
-        by_currency = _round([
-            _clean(r)
-            for r in conn.execute(
-                text(
-                    "SELECT COALESCE(currency, 'UNKNOWN') AS currency, COUNT(*) AS invoices, "
-                    f"SUM(total) AS total FROM invoices {where} "
-                    "GROUP BY COALESCE(currency, 'UNKNOWN') "
-                    "ORDER BY (SUM(total) IS NULL), SUM(total) DESC"
-                ),
-                params,
-            )
-        ])
-        top_vendors = _round([
-            _clean(r)
-            for r in conn.execute(
-                text(
-                    "SELECT vendor_name, currency, COUNT(*) AS invoices, SUM(total) AS total "
-                    f"FROM invoices WHERE vendor_name IS NOT NULL{and_owner} "
-                    "GROUP BY vendor_name, currency "
-                    "ORDER BY (SUM(total) IS NULL), SUM(total) DESC LIMIT 10"
-                ),
-                params,
-            )
-        ])
-    return {**overall, "totals_by_currency": by_currency, "top_vendors": top_vendors}
+        overall["sales_count"] = int(overall["sales_count"] or 0)
+        return {
+            **overall,
+            "totals_by_currency": by_currency(conn, "purchase"),  # money spent
+            "top_vendors": top_parties(conn, "vendor_name", "purchase"),
+            "sales_by_currency": by_currency(conn, "sale"),  # money earned
+            "top_customers": top_parties(conn, "customer_name", "sale"),
+        }
+
+def set_direction(invoice_id: int, direction: str, user_id: Optional[str] = None) -> bool:
+    """Correct an invoice's sale/purchase tag."""
+    if direction not in ("sale", "purchase"):
+        raise ValueError("direction must be 'sale' or 'purchase'")
+    params = {"id": invoice_id, "direction": direction}
+    owner = _owner_clause(user_id, params, " AND ")
+    with connect() as conn:
+        return conn.execute(
+            text(f"UPDATE invoices SET direction = :direction WHERE id = :id{owner}"), params
+        ).rowcount > 0
+
+
+def update_tags(invoice_id: int, direction: str, category: Optional[str],
+                products: list[Optional[str]]) -> None:
+    """Backfill: set tags on an old invoice; `products` follows its line items in id order."""
+    with connect() as conn:
+        conn.execute(
+            text("UPDATE invoices SET direction = :d, category = :c WHERE id = :id"),
+            {"d": direction, "c": category, "id": invoice_id},
+        )
+        ids = [r[0] for r in conn.execute(
+            text("SELECT id FROM line_items WHERE invoice_id = :id ORDER BY id"), {"id": invoice_id}
+        )]
+        for li_id, product in zip(ids, products):
+            conn.execute(text("UPDATE line_items SET product = :p WHERE id = :id"),
+                         {"p": product, "id": li_id})
+
+
+def untagged_invoices(limit: Optional[int] = None) -> list[dict]:
+    """Invoices saved before insights existed, oldest first: a purchase without a category,
+    or any invoice with a line item that has no product name yet."""
+    sql = (
+        "SELECT i.id, i.raw_text, i.vendor_name, i.customer_name, i.direction, i.category "
+        "FROM invoices i WHERE (i.category IS NULL AND i.direction = 'purchase') OR EXISTS "
+        "(SELECT 1 FROM line_items li WHERE li.invoice_id = i.id AND li.product IS NULL) "
+        "ORDER BY i.id" + (" LIMIT :n" if limit else "")
+    )
+    with connect() as conn:
+        rows = conn.execute(text(sql), {"n": limit}).fetchall()
+        result = [_clean(r) for r in rows]
+        for inv in result:
+            inv["line_items"] = [r[0] for r in conn.execute(
+                text("SELECT description FROM line_items WHERE invoice_id = :id ORDER BY id"),
+                {"id": inv["id"]},
+            )]
+    return result
+
+
+# ---- Marketing budgets ----------------------------------------------------------------
+
+def set_budget(product: str, month: str, amount: float, currency: Optional[str] = None,
+               user_id: Optional[str] = None) -> None:
+    """Set (replace) the marketing budget for one product in one month ('YYYY-MM')."""
+    product = product.strip()
+    if not product:
+        raise ValueError("product is required")
+    datetime.strptime(month, "%Y-%m")  # raises ValueError on a bad month
+    params = {"p": product, "m": month, "a": float(amount), "c": currency, "uid": user_id}
+    owner = "user_id IS NULL" if user_id is None else "user_id = :uid"
+    with connect() as conn:
+        conn.execute(
+            text("DELETE FROM marketing_budgets WHERE LOWER(product) = LOWER(:p) "
+                 f"AND month = :m AND {owner}"),
+            params,
+        )
+        conn.execute(
+            text("INSERT INTO marketing_budgets (user_id, product, month, amount, currency) "
+                 "VALUES (:uid, :p, :m, :a, :c)"),
+            params,
+        )
+
+
+def list_budgets(user_id: Optional[str] = None) -> list[dict]:
+    params: dict = {}
+    where = _owner_clause(user_id, params, "WHERE ")
+    with connect() as conn:
+        rows = conn.execute(
+            text("SELECT id, product, month, amount, currency FROM marketing_budgets "
+                 f"{where} ORDER BY month DESC, product"),
+            params,
+        ).fetchall()
+    return [_clean(r) for r in rows]
+
+
+def delete_budget(budget_id: int, user_id: Optional[str] = None) -> bool:
+    params = {"id": budget_id}
+    owner = _owner_clause(user_id, params, " AND ")
+    with connect() as conn:
+        return conn.execute(
+            text(f"DELETE FROM marketing_budgets WHERE id = :id{owner}"), params
+        ).rowcount > 0

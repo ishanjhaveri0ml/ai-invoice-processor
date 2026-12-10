@@ -66,6 +66,10 @@ DEMO_MODE = os.getenv("DEMO_MODE", "false").lower() in ("1", "true", "yes")
 DEMO_DAILY_UPLOAD_LIMIT = int(os.getenv("DEMO_DAILY_UPLOAD_LIMIT", "20"))  # all visitors, per UTC day
 DEMO_SESSION_QUESTION_LIMIT = int(os.getenv("DEMO_SESSION_QUESTION_LIMIT", "10"))  # per browser session
 
+# Your own business name as it appears on invoices. Invoices where it is the seller count
+# as sales (money in); everything else is a purchase (money out).
+MY_BUSINESS_NAME = os.getenv("MY_BUSINESS_NAME", "").strip()
+
 # Max characters of raw document text sent to the LLM for extraction.
 MAX_TEXT_CHARS = 15000
 # A PDF page with less embedded text than this is treated as scanned and OCR'd.

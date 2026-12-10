@@ -14,3 +14,6 @@
 .venv/
 __pycache__/
 *.pyc
+
+# Local database backups (contain invoice data)
+backups/

@@ -13,7 +13,7 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.vectorstores import InMemoryVectorStore
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
 
-from . import config, database
+from . import config, database, insights
 from .llm import chat_model
 
 RAG_PROMPT = ChatPromptTemplate.from_messages(
@@ -21,10 +21,15 @@ RAG_PROMPT = ChatPromptTemplate.from_messages(
         (
             "system",
             "You are a financial analyst answering questions about a company's invoices. "
-            "Use only the context below. Cite invoices by their id and vendor. Do not add "
-            "amounts in different currencies together. If the context does not contain "
-            "the answer, say so.\n\n"
-            "Aggregate statistics across ALL stored invoices:\n{stats}\n\n"
+            "Invoices are either 'purchase' bills the company pays (spending) or 'sale' "
+            "invoices it issues to customers (revenue). Use only the context below. Cite "
+            "invoices by their id and vendor. Do not add amounts in different currencies "
+            "together. If the context does not contain the answer, say so.\n\n"
+            "Aggregate statistics across ALL stored invoices ('totals_by_currency' is "
+            "spending, 'sales_by_currency' is revenue):\n{stats}\n\n"
+            "Business insights computed from ALL invoices (spend by category, sales by "
+            "product, marketing return per product where roi = (sales - marketing) / "
+            "marketing):\n{insights}\n\n"
             "Most relevant invoices:\n{context}",
         ),
         ("human", "{question}"),
@@ -34,7 +39,9 @@ RAG_PROMPT = ChatPromptTemplate.from_messages(
 
 def invoice_to_document(inv: dict) -> Document:
     lines = [
-        f"Invoice id {inv['id']} ({inv['file_name']})",
+        f"Invoice id {inv['id']} ({inv['file_name']}) - "
+        f"{'SALE (money in)' if inv.get('direction') == 'sale' else 'PURCHASE (money out)'}"
+        f"{', category ' + inv['category'] if inv.get('category') else ''}",
         f"Number: {inv['invoice_number']}",
         f"Vendor: {inv['vendor_name']}  Customer: {inv['customer_name']}",
         f"Date: {inv['invoice_date']}  Due: {inv['due_date']}",
@@ -44,7 +51,7 @@ def invoice_to_document(inv: dict) -> Document:
     if inv["line_items"]:
         lines.append("Line items:")
         lines += [
-            f"  - {li['description']}: qty {li['quantity']} x {li['unit_price']} = {li['amount']}"
+            f"  - {li['description']} [product: {li.get('product') or '-'}]: qty {li['quantity']} x {li['unit_price']} = {li['amount']}"
             for li in inv["line_items"]
         ]
     return Document(
@@ -100,6 +107,7 @@ class InvoiceRAG:
             {
                 "question": question,
                 "stats": json.dumps(user_stats, indent=2),
+                "insights": json.dumps(insights.snapshot(user_id), default=str),
                 "context": "\n\n".join(d.page_content for d in docs),
             }
         )

@@ -1,4 +1,4 @@
-"""Telegram bot: upload bills/invoices, ask questions, list/view/delete, stats.
+"""Telegram bot: upload bills/invoices, ask questions, list/view/delete, stats and insights.
 
 Run: python telegram_bot.py   (long polling; no public URL needed)
 Each Telegram user only sees their own invoices (stored with user_id "tg:<telegram id>").
@@ -6,6 +6,8 @@ Each Telegram user only sees their own invoices (stored with user_id "tg:<telegr
 import asyncio
 import html
 import logging
+import re
+from datetime import date
 from functools import wraps
 from pathlib import Path
 
@@ -20,7 +22,7 @@ from telegram.ext import (
     filters,
 )
 
-from invoice_processor import config, database
+from invoice_processor import config, database, insights
 from invoice_processor.pipeline import process_invoice
 from invoice_processor.rag import get_rag
 from invoice_processor.text_extraction import SUPPORTED_EXTS, UnsupportedFileError
@@ -43,6 +45,10 @@ HELP = (
     "/invoice &lt;id&gt; – full details with line items\n"
     "/delete &lt;id&gt; – delete an invoice\n"
     "/stats – totals and top vendors\n"
+    "/insights – spending by category, best products, marketing returns\n"
+    "/tips – AI advice from your numbers (uses 1 AI request)\n"
+    "/budget &lt;product&gt; &lt;amount&gt; [YYYY-MM] – set a marketing budget\n"
+    "/sale &lt;id&gt; or /purchase &lt;id&gt; – fix whether an invoice is money in or out\n"
     "/help – this message"
 )
 
@@ -126,6 +132,8 @@ async def reply_long(update: Update, text: str, **kwargs) -> None:
 def format_invoice(inv: dict, with_items: bool = False) -> str:
     lines = [
         f"🧾 <b>Invoice #{inv['id']}</b> · {e(inv['file_name'])}",
+        ("🟢 <b>Sale</b> (money in)" if inv.get("direction") == "sale" else "🟠 <b>Purchase</b> (money out)")
+        + (f" · {e(inv['category'])}" if inv.get("category") else ""),
         f"<b>Vendor:</b> {e(inv['vendor_name'])}",
         f"<b>Customer:</b> {e(inv['customer_name'])}",
         f"<b>Number:</b> {e(inv['invoice_number'])}",
@@ -322,6 +330,109 @@ async def cmd_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await reply_long(update, "\n".join(lines), parse_mode=ParseMode.HTML)
 
 
+def format_insights(snap: dict) -> str:
+    ccy = snap["currency"]
+    lines = [f"<b>📈 Insights</b> ({e(ccy)})",
+             f"{snap['purchase_bills']} bills paid · {snap['sales_invoices']} sales invoices"]
+    if snap["spend_by_category"]:
+        lines += ["", "<b>Where the money goes</b>"]
+        lines += [f"• {e(c['category'])}: {e(money(c['total'], ccy))} ({c['share']:.0%})"
+                  for c in snap["spend_by_category"][:6]]
+    spend = snap["monthly_spend"]
+    if len(spend) >= 2 and spend[-1]["change"] is not None:
+        lines.append(f"Latest month {e(spend[-1]['month'])}: {e(money(spend[-1]['total'], ccy))} "
+                     f"({spend[-1]['change']:+.0%} vs previous)")
+    if snap["sales_by_product"]:
+        lines += ["", "<b>Best-selling products</b>"]
+        lines += [f"• {e(p['product'])}: {e(money(p['revenue'], ccy))}"
+                  + (f" · {p['units']:g} units" if p.get("units") else "")
+                  for p in snap["sales_by_product"][:5]]
+    ranked = [r for r in snap["marketing_returns"] if r["roi"] is not None]
+    if ranked:
+        lines += ["", "<b>Return on marketing</b>"]
+        lines += [f"• {e(r['product'])}: ROI {r['roi']:+.0%} "
+                  f"({e(money(r['revenue'], ccy))} sales on {e(money(r['marketing'], ccy))} marketing)"
+                  for r in ranked[:5]]
+        lines.append(f"🏆 <b>{e(ranked[0]['product'])}</b> earns back the most.")
+    if snap["unusual_bills"]:
+        lines += ["", "<b>⚠️ Check these bills</b>"]
+        lines += [f"• #{b['id']} {e(b['vendor_name'])}: {e(b['reason'])}" for b in snap["unusual_bills"][:5]]
+    if snap["due_soon"]:
+        lines += ["", "<b>⏰ Due soon</b>"]
+        lines += [f"• #{d['id']} {e(d['vendor_name'])}: {e(money(d['total'], d['currency']))} "
+                  f"due {e(d['due_date'])}" for d in snap["due_soon"][:5]]
+    if snap["other_currencies"]:
+        lines += ["", f"Other currencies not included: {e(', '.join(snap['other_currencies']))}"]
+    lines += ["", "/tips for AI advice · /budget to add marketing spend"]
+    return "\n".join(lines)
+
+
+@restricted
+async def cmd_insights(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    snap = await asyncio.to_thread(insights.snapshot, owner(update))
+    if not snap.get("invoice_count"):
+        await update.message.reply_text("No invoices yet. Send me a bill or invoice to get started.")
+        return
+    await reply_long(update, format_insights(snap), parse_mode=ParseMode.HTML)
+
+
+@restricted
+async def cmd_tips(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    try:
+        tips = await run_blocking(update.effective_chat, insights.ai_tips, owner(update))
+    except Exception as err:  # quota or network: say so instead of staying silent
+        log.warning("AI tips failed: %s", err)
+        tips = "Sorry, the AI is not available right now (the free daily limit may be used up). Try again later."
+    await reply_long(update, tips)
+
+
+BUDGET_USAGE = ("Usage: /budget &lt;product&gt; &lt;amount&gt; [YYYY-MM]\n"
+                "e.g. <code>/budget Cotton Kurta 5000 2026-12</code> (month defaults to this month)")
+
+
+@restricted
+async def cmd_budget(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    args = list(context.args)
+    month = date.today().strftime("%Y-%m")
+    if args and re.fullmatch(r"\d{4}-\d{2}", args[-1]):
+        month = args.pop()
+    try:
+        amount = float(args.pop().replace(",", "")) if args else None
+    except ValueError:
+        amount = None
+    product = " ".join(args).strip()
+    if not product or amount is None or amount <= 0:
+        budgets = await asyncio.to_thread(database.list_budgets, owner(update))
+        lines = [BUDGET_USAGE]
+        if budgets:
+            lines += ["", "<b>Your budgets</b>"]
+            lines += [f"• {e(b['month'])} {e(b['product'])}: {e(money(b['amount'], b['currency']))}"
+                      for b in budgets[:15]]
+        await reply_long(update, "\n".join(lines), parse_mode=ParseMode.HTML)
+        return
+    try:
+        await asyncio.to_thread(database.set_budget, product, month, amount, None, owner(update))
+    except ValueError as err:
+        await update.message.reply_text(f"Could not save that budget: {err}")
+        return
+    await update.message.reply_text(
+        f"✅ Marketing budget for {product} in {month}: {amount:,.2f}. See /insights for its return."
+    )
+
+
+@restricted
+async def cmd_direction(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    direction = "sale" if update.message.text.lstrip("/").lower().startswith("sale") else "purchase"
+    invoice_id = parse_id(context)
+    if invoice_id is None:
+        await update.message.reply_text(f"Usage: /{direction} <invoice id>")
+        return
+    ok = await asyncio.to_thread(database.set_direction, invoice_id, direction, owner(update))
+    await update.message.reply_text(
+        f"Invoice #{invoice_id} is now a {direction}." if ok else f"Invoice #{invoice_id} not found."
+    )
+
+
 async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE):
     log.error("Unhandled bot error", exc_info=context.error)
 
@@ -340,6 +451,10 @@ def main() -> None:
     app.add_handler(CommandHandler("invoice", cmd_invoice))
     app.add_handler(CommandHandler("delete", cmd_delete))
     app.add_handler(CommandHandler("stats", cmd_stats))
+    app.add_handler(CommandHandler("insights", cmd_insights))
+    app.add_handler(CommandHandler("tips", cmd_tips))
+    app.add_handler(CommandHandler("budget", cmd_budget))
+    app.add_handler(CommandHandler(["sale", "purchase"], cmd_direction))
     app.add_handler(CallbackQueryHandler(on_delete_button, pattern=r"^(del:\d+|cancel)$"))
     app.add_handler(MessageHandler(filters.PHOTO, on_photo))
     app.add_handler(MessageHandler(filters.Document.ALL, on_document))

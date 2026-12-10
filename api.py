@@ -4,7 +4,7 @@ Run: python api.py   (serves on http://127.0.0.1:5000)
 """
 from flask import Flask, jsonify, request
 
-from invoice_processor import database
+from invoice_processor import database, insights
 from invoice_processor.pipeline import process_invoice
 from invoice_processor.rag import get_rag
 from invoice_processor.text_extraction import UnsupportedFileError
@@ -69,6 +69,24 @@ def upload_invoice():
 @app.get("/stats")
 def stats():
     return jsonify(database.stats())
+
+
+@app.get("/insights")
+def insights_view():
+    """Spending by category, sales by product, marketing returns, unusual and due bills."""
+    return jsonify(insights.snapshot())
+
+
+@app.post("/budgets")
+def add_budget():
+    """JSON {product, month: 'YYYY-MM', amount, currency?} sets a marketing budget."""
+    body = request.get_json(silent=True) or {}
+    try:
+        database.set_budget(str(body.get("product") or ""), str(body.get("month") or ""),
+                            float(body["amount"]), body.get("currency"))
+    except (KeyError, TypeError, ValueError) as e:
+        return {"error": f"Need product, month (YYYY-MM) and amount: {e}"}, 400
+    return {"ok": True}, 201
 
 
 @app.post("/query")
