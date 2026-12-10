@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Invoice Intelligence</title>
-<meta name="description" content="An AI pipeline that reads invoices (PDF, photo, CSV), extracts structured data with Gemini, stores it in Postgres and answers spending questions with RAG. Telegram bot, Streamlit UI and Flask API.">
+<meta name="description" content="An AI pipeline that reads invoices (PDF, photo, CSV), extracts structured data with Gemini, stores it in Postgres, turns it into spending, sales and marketing-ROI insights, and answers questions with RAG. Telegram bot, Streamlit UI and Flask API.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -59,6 +59,7 @@ h2{font-size:clamp(26px,3.6vw,34px);letter-spacing:-.02em;margin:0 0 10px}
 .grid{display:grid;gap:16px}
 .g3{grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
 .g2{grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+.g4{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
 .card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:22px;box-shadow:var(--shadow)}
 .card h3{margin:0 0 6px;font-size:17px}
 .card p{margin:0;color:var(--muted);font-size:15px}
@@ -89,6 +90,18 @@ pre{background:var(--code-bg);color:var(--code-text);border-radius:12px;padding:
 .cmds{list-style:none;padding:0;margin:12px 0 0;display:grid;gap:6px;font-size:14px}
 .cmds code{background:var(--surface-2);padding:1px 6px;border-radius:5px;font-size:13px}
 
+/* insights */
+.result{display:flex;gap:14px;align-items:flex-start;background:var(--surface);border:1px solid var(--border);border-left:4px solid var(--ok);border-radius:12px;padding:18px 20px;margin-top:22px;box-shadow:var(--shadow)}
+.result .trophy{font-size:22px;line-height:1}
+.result p{margin:0}
+.result small{display:block;color:var(--muted);margin-top:4px;font-size:13px}
+.bars{display:grid;gap:8px;margin-top:14px;font-size:13px}
+.bar{display:grid;grid-template-columns:110px 1fr 56px;gap:10px;align-items:center}
+.bar i{display:block;height:12px;border-radius:4px;background:var(--ok)}
+.bar i.neg{background:#DC2626}
+.bar span:last-child{font-family:"JetBrains Mono",monospace;color:var(--muted);text-align:right}
+.icon.green{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}
+
 footer{border-top:1px solid var(--border);padding:34px 0 48px;color:var(--muted);font-size:14px}
 footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px}
 </style>
@@ -104,6 +117,7 @@ footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px}
     <div class="navlinks">
       <a href="#how">How it works</a>
       <a href="#features">Features</a>
+      <a href="#insights">Insights</a>
       <a href="#engineering">Engineering</a>
       <a href="https://github.com/ishanjhaveri0ml/ai-invoice-processor">GitHub</a>
     </div>
@@ -114,7 +128,7 @@ footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px}
   <div class="wrap">
     <span class="eyebrow">Portfolio project · AI document processing</span>
     <h1>Send a photo of a bill. Get structured data and answers.</h1>
-    <p class="lede">An end-to-end pipeline that reads invoices from PDFs, phone photos and CSVs, extracts every field with an LLM, stores them in Postgres, and answers questions like <em>“How much did I spend with Acme in March?”</em>, from Telegram, a web dashboard or a REST API.</p>
+    <p class="lede">An end-to-end pipeline that reads invoices from PDFs, phone photos and CSVs, extracts every field with an LLM, stores them in Postgres, and answers questions like <em>“How much did I spend with Acme in March?”</em>, from Telegram, a web dashboard or a REST API. It also tells you where your money goes, which products sell, and <em>which product earns back its marketing budget</em>.</p>
     <div class="btns">
       <a class="btn primary" href="https://smart-invoice-ocr.streamlit.app/">Try the live demo →</a>
       <a class="btn" href="https://github.com/ishanjhaveri0ml/ai-invoice-processor">
@@ -125,7 +139,7 @@ footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px}
       <a class="btn" href="#how">How it works ↓</a>
     </div>
     <div class="stack" aria-label="Tech stack">
-      <span class="chip">Python</span><span class="chip">LangChain</span><span class="chip">Google Gemini</span><span class="chip">Pydantic</span><span class="chip">RAG / embeddings</span><span class="chip">Tesseract OCR</span><span class="chip">PyMuPDF</span><span class="chip">SQLAlchemy</span><span class="chip">Neon Postgres</span><span class="chip">Telegram Bot API</span><span class="chip">Streamlit</span><span class="chip">Flask</span>
+      <span class="chip">Python</span><span class="chip">LangChain</span><span class="chip">Google Gemini</span><span class="chip">Pydantic</span><span class="chip">RAG / embeddings</span><span class="chip">Tesseract OCR</span><span class="chip">PyMuPDF</span><span class="chip">pandas</span><span class="chip">Altair</span><span class="chip">SQLAlchemy</span><span class="chip">Neon Postgres</span><span class="chip">Telegram Bot API</span><span class="chip">Streamlit</span><span class="chip">Flask</span>
     </div>
   </div>
 </header>
@@ -139,11 +153,11 @@ footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px}
       <div class="arrow" aria-hidden="true">→</div>
       <div class="step"><span class="n">02</span><b>Read text</b><span>PDF text layer; scanned pages and photos go through OCR; CSVs parsed directly</span></div>
       <div class="arrow" aria-hidden="true">→</div>
-      <div class="step"><span class="n">03</span><b>Extract</b><span>Gemini returns a validated Pydantic schema plus a plain-English summary</span></div>
+      <div class="step"><span class="n">03</span><b>Extract</b><span>Gemini returns a validated Pydantic schema: fields, sale or purchase, category, product names and a summary</span></div>
       <div class="arrow" aria-hidden="true">→</div>
       <div class="step"><span class="n">04</span><b>Store</b><span>Invoices and line items in Neon Postgres, with a local SQLite fallback</span></div>
       <div class="arrow" aria-hidden="true">→</div>
-      <div class="step"><span class="n">05</span><b>Ask</b><span>RAG: embeddings find the relevant invoices, SQL stats add the totals, Gemini answers</span></div>
+      <div class="step"><span class="n">05</span><b>Analyse &amp; ask</b><span>pandas computes spending, sales and marketing ROI; RAG answers questions in plain English</span></div>
     </div>
   </div>
 </section>
@@ -171,13 +185,51 @@ footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px}
       </div>
       <div class="card">
         <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg></div>
-        <h3>Web dashboard</h3><p>A Streamlit UI to upload invoices, search and filter them, see spending KPIs and charts, export CSV and chat with your data.</p>
+        <h3>Web dashboard</h3><p>A Streamlit UI to upload invoices, search and filter them, see spending and sales KPIs, explore the Insights page, export CSV and chat with your data.</p>
       </div>
       <div class="card">
         <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg></div>
         <h3>REST API</h3><p>A Flask API to process, list, filter, fetch and delete invoices, get stats and run questions, ready for other apps to build on.</p>
       </div>
     </div>
+  </div>
+</section>
+
+<section id="insights">
+  <div class="wrap">
+    <h2>From bills to business insights</h2>
+    <p class="sub">The same invoices answer the questions a small business owner actually asks: where is the money going, what is selling, and is the marketing paying off?</p>
+    <div class="grid g4">
+      <div class="card">
+        <div class="icon green"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M7 7h10v10"/></svg></div>
+        <h3>Money in or money out</h3><p>Each invoice is tagged as a <b>sale</b> (your business is the seller) or a <b>purchase</b> (a bill you pay). A name match on your business beats the model’s guess, and a wrong tag is one click to fix.</p>
+      </div>
+      <div class="card">
+        <div class="icon green"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.2 15.9A10 10 0 1 1 8 2.8"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg></div>
+        <h3>Where the money goes</h3><p>Bills are sorted into categories like Rent, Raw materials and Marketing. See monthly trends, what changed since last month, likely <b>duplicate or unusually large bills</b>, and bills that are due or overdue.</p>
+      </div>
+      <div class="card">
+        <div class="icon green"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8z"/><path d="M7 7h.01"/></svg></div>
+        <h3>What sells</h3><p>Line items on sales invoices become products sold. Names are normalised, so “Cotton Kurta (M, Indigo)” and “Cotton Kurta (L)” add up as one product, with revenue, units and average price.</p>
+      </div>
+      <div class="card">
+        <div class="icon green"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg></div>
+        <h3>Which product earns back its marketing</h3><p>Enter a marketing budget per product per month, or let ad bills that name a product count automatically. Products are ranked by <b>ROI = (sales − marketing) ÷ marketing</b>, with money-losers flagged.</p>
+      </div>
+    </div>
+    <div class="result" role="note">
+      <span class="trophy" aria-hidden="true">🏆</span>
+      <div style="flex:1">
+        <p><b>Cotton Kurta returns the most:</b> every ₹1 of marketing brought in ₹7.59 of sales (ROI +659%).</p>
+        <small>Result from the live demo’s fictional sample data</small>
+        <div class="bars" aria-label="ROI by product">
+          <div class="bar"><span>Cotton Kurta</span><i style="width:100%"></i><span>+659%</span></div>
+          <div class="bar"><span>Silk Saree</span><i style="width:29%"></i><span>+191%</span></div>
+          <div class="bar"><span>Denim Jacket</span><i style="width:17%"></i><span>+110%</span></div>
+        </div>
+      </div>
+    </div>
+    <p class="sub" style="margin:22px 0 0">A one-click <b>AI tips</b> button turns these numbers into plain-English advice, like flagging a duplicate rent bill or suggesting moving ad spend to the best-performing product.</p>
   </div>
 </section>
 
@@ -198,7 +250,9 @@ footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px}
     subtotal:       Optional[float] = <span class="k">None</span>
     tax:            Optional[float] = <span class="k">None</span>
     total:          Optional[float] = <span class="k">None</span>
-    line_items: list[LineItem] = []
+    direction: Literal[<span class="s">"sale"</span>, <span class="s">"purchase"</span>]
+    category:  Optional[Category]  <span class="c"># Rent, Marketing &amp; ads…</span>
+    line_items: list[LineItem] = []  <span class="c"># + normalised product</span>
     summary: str  <span class="c"># 2-3 sentence plain-English</span>
 
 chain = PROMPT | llm.with_structured_output(InvoiceData)</pre>
@@ -215,6 +269,8 @@ chain = PROMPT | llm.with_structured_output(InvoiceData)</pre>
       <div class="card dec"><span class="tag">Security</span><div><h3>Per-user data isolation</h3><p>Every query from the Telegram bot is scoped to the sender’s ID, so users can only list, view or delete their own invoices. An allow-list protects the shared API quota.</p></div></div>
       <div class="card dec"><span class="tag">Cost</span><div><h3>Lazy, incremental indexing</h3><p>Embeddings are created only for invoices not yet indexed, the first time a question needs them, keeping free-tier embedding calls to a minimum.</p></div></div>
       <div class="card dec"><span class="tag">Design</span><div><h3>One core, three interfaces</h3><p>The bot, dashboard and API are thin layers over the same <code>invoice_processor</code> package, so a fix in extraction or storage reaches every front end at once.</p></div></div>
+      <div class="card dec"><span class="tag">Accuracy</span><div><h3>Maths in pandas, words from AI</h3><p>Every insight (category totals, month-over-month change, duplicate detection, ROI) is computed in pandas and covered by tests. The model only writes the tips, from numbers it is given.</p></div></div>
+      <div class="card dec"><span class="tag">Cost</span><div><h3>Insights for free</h3><p>The sale/purchase tag, category and product names come out of the same single extraction call, so uploads cost no extra requests. AI tips are one call, cached per user per day.</p></div></div>
       <div class="card dec"><span class="tag">Accuracy</span><div><h3>Hybrid answers</h3><p>LLMs are bad at arithmetic, so totals and counts come from SQL aggregates and are handed to the model as facts, while retrieval supplies the matching invoices.</p></div></div>
     </div>
   </div>
@@ -231,6 +287,9 @@ chain = PROMPT | llm.with_structured_output(InvoiceData)</pre>
         <li><code>/invoice &lt;id&gt;</code> full details and line items</li>
         <li><code>/delete &lt;id&gt;</code> remove one</li>
         <li><code>/stats</code> totals by currency, top vendors</li>
+        <li><code>/insights</code> spending, best sellers, marketing ROI</li>
+        <li><code>/tips</code> AI advice from your numbers</li>
+        <li><code>/budget &lt;product&gt; &lt;amount&gt;</code> set a marketing budget</li>
       </ul>
     </div>
     <div class="card">
@@ -240,7 +299,9 @@ chain = PROMPT | llm.with_structured_output(InvoiceData)</pre>
         <li><code>GET /invoices</code> list, filter by vendor and date</li>
         <li><code>GET /invoices/&lt;id&gt;</code> one invoice with line items</li>
         <li><code>DELETE /invoices/&lt;id&gt;</code> remove one</li>
-        <li><code>GET /stats</code> counts, totals, top vendors</li>
+        <li><code>GET /stats</code> counts, spend and sales totals</li>
+        <li><code>GET /insights</code> categories, products, ROI, unusual bills</li>
+        <li><code>POST /budgets</code> set a marketing budget</li>
         <li><code>POST /query</code> RAG answer + source invoice IDs</li>
       </ul>
     </div>
