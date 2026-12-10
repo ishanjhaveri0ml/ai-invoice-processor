@@ -67,7 +67,8 @@ EXTRACTION_PROMPT = ChatPromptTemplate.from_messages(
             "text; leave a field null rather than guessing. Amounts are plain numbers "
             "without currency symbols or thousands separators. Dates must be YYYY-MM-DD.",
         ),
-        ("human", "Source type: {source_type}\n\nInvoice text:\n{text}"),
+        ("human", "Our business: {business_name}\nSource type: {source_type}\n\n"
+                  "Invoice text:\n{text}"),
     ]
 )
 
@@ -133,10 +134,13 @@ def _same_business(name: Optional[str], business: str) -> bool:
 
 
 def guess_direction(
-    vendor_name: Optional[str], customer_name: Optional[str], model_guess: Optional[str] = None
+    vendor_name: Optional[str], customer_name: Optional[str], model_guess: Optional[str] = None,
+    business: Optional[str] = None,
 ) -> str:
-    """A name match on MY_BUSINESS_NAME wins; else the model's guess; else 'purchase'."""
-    business = config.MY_BUSINESS_NAME
+    """A name match on `business` (default MY_BUSINESS_NAME) wins; else the model's guess;
+    else 'purchase'."""
+    if business is None:
+        business = config.MY_BUSINESS_NAME
     if _same_business(vendor_name, business):
         return "sale"
     if _same_business(customer_name, business):
@@ -144,13 +148,17 @@ def guess_direction(
     return model_guess or "purchase"
 
 
-def extract_invoice(text: str, source_type: str) -> InvoiceData:
+def extract_invoice(text: str, source_type: str, business: Optional[str] = None) -> InvoiceData:
+    """`business` is the uploader's own business name; None uses MY_BUSINESS_NAME."""
+    if business is None:
+        business = config.MY_BUSINESS_NAME
     chain = EXTRACTION_PROMPT | invoice_extractor()
     data = chain.invoke({
         "source_type": source_type, "text": text[: config.MAX_TEXT_CHARS],
-        "business_name": config.MY_BUSINESS_NAME or "unknown (treat invoices as purchases)",
+        "business_name": business or "unknown (treat invoices as purchases)",
     })
-    data.direction = guess_direction(data.vendor_name, data.customer_name, data.direction)
+    data.direction = guess_direction(data.vendor_name, data.customer_name, data.direction,
+                                     business=business)
     if data.direction == "sale":
         data.category = None  # categories describe spending only
     elif not data.category:

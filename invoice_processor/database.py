@@ -18,6 +18,12 @@ from .llm import InvoiceData
 
 log = logging.getLogger(__name__)
 
+# One business name per user; the same SQL works on SQLite and Postgres.
+USER_SETTINGS_TABLE = """CREATE TABLE IF NOT EXISTS user_settings (
+    user_id       TEXT PRIMARY KEY,
+    business_name TEXT
+)"""
+
 SQLITE_SCHEMA = [
     """CREATE TABLE IF NOT EXISTS invoices (
         id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -56,6 +62,7 @@ SQLITE_SCHEMA = [
         amount   REAL NOT NULL,
         currency TEXT
     )""",
+    USER_SETTINGS_TABLE,
 ]
 
 POSTGRES_SCHEMA = [
@@ -96,6 +103,7 @@ POSTGRES_SCHEMA = [
         amount   DOUBLE PRECISION NOT NULL,
         currency TEXT
     )""",
+    USER_SETTINGS_TABLE,
 ]
 
 INDEXES = [
@@ -508,3 +516,51 @@ def delete_budget(budget_id: int, user_id: Optional[str] = None) -> bool:
         return conn.execute(
             text(f"DELETE FROM marketing_budgets WHERE id = :id{owner}"), params
         ).rowcount > 0
+
+
+# ---- Per-user business name -----------------------------------------------------------
+# Each user (e.g. each Telegram account) can store the business name printed on their
+# invoices, so two businesses sharing one bot both get correct sale/purchase tags.
+# Users without one fall back to MY_BUSINESS_NAME from .env.
+
+def get_business_name(user_id: Optional[str]) -> Optional[str]:
+    """The user's own business name, or None if they haven't set one."""
+    if user_id is None:
+        return None
+    with connect() as conn:
+        name = conn.execute(
+            text("SELECT business_name FROM user_settings WHERE user_id = :uid"), {"uid": user_id}
+        ).scalar_one_or_none()
+    return name or None
+
+
+def set_business_name(user_id: str, name: Optional[str]) -> None:
+    """Save the user's business name; an empty name clears it (back to MY_BUSINESS_NAME)."""
+    name = (name or "").strip()
+    with connect() as conn:
+        conn.execute(text("DELETE FROM user_settings WHERE user_id = :uid"), {"uid": user_id})
+        if name:
+            conn.execute(
+                text("INSERT INTO user_settings (user_id, business_name) VALUES (:uid, :name)"),
+                {"uid": user_id, "name": name},
+            )
+
+
+def retag_directions(user_id: str, business: Optional[str]) -> int:
+    """Re-check sale/purchase on the user's saved invoices against `business` (no AI).
+    Only invoices whose vendor or customer matches the name change. Returns how many changed."""
+    from .llm import guess_direction
+
+    with connect() as conn:
+        rows = conn.execute(
+            text("SELECT id, vendor_name, customer_name, direction FROM invoices WHERE user_id = :uid"),
+            {"uid": user_id},
+        ).fetchall()
+        changed = 0
+        for r in rows:
+            new = guess_direction(r.vendor_name, r.customer_name, r.direction, business=business)
+            if new != r.direction:
+                conn.execute(text("UPDATE invoices SET direction = :d WHERE id = :id"),
+                             {"d": new, "id": r.id})
+                changed += 1
+    return changed

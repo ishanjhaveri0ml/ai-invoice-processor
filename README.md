@@ -69,17 +69,22 @@ In the bot:
   "as file" OCR better because Telegram compresses normal photos.
 - Ask any question in plain text, for example *"How much did I spend with Acme in March?"*.
 - Commands: `/list [vendor]`, `/invoice <id>`, `/delete <id>`, `/stats`, `/insights`, `/tips`,
-  `/budget <product> <amount> [YYYY-MM]`, `/sale <id>`, `/purchase <id>`, `/help`.
+  `/budget <product> <amount> [YYYY-MM]`, `/sale <id>`, `/purchase <id>`, `/business [name]`,
+  `/help`.
 - Each Telegram user sees only their own invoices. The Streamlit UI and Flask API show every
   invoice (admin view).
+- Each user can set their own business name with `/business Navkar Garments`, so several
+  businesses can share one bot and each gets correct sale and purchase tags. Setting it also
+  re-checks that user's saved invoices (free, no AI). `/business clear` removes it.
 
 PDFs that have a text layer are read directly. Scanned pages are rendered with PyMuPDF and
 OCR'd, so Poppler isn't needed.
 
 ## Insights
 
-Set `MY_BUSINESS_NAME` in `.env` to your company name as it's printed on invoices. Each invoice
-is then tagged when it's processed:
+Set `MY_BUSINESS_NAME` in `.env` to your company name as it's printed on invoices. Telegram
+users can override it for themselves with `/business <name>`; anyone who hasn't uses the `.env`
+value. Each invoice is then tagged when it's processed:
 
 - **Sale** (money in): your business is the seller. Each line item becomes a product sold,
   with a short product name (e.g. "Cotton Kurta (M, Indigo)" becomes "Cotton Kurta"), so

@@ -181,3 +181,48 @@ def test_backfill_queue(tmp_path, monkeypatch):
     got = database.get_invoice(1)
     assert got["direction"] == "sale" and got["line_items"][0]["product"] == "Kurta"
     assert database.untagged_invoices() == []  # done: not asked again
+
+
+def test_business_name_per_user(tmp_path, monkeypatch):
+    """One invoice, two users sharing the app: the seller sees a sale, the buyer a purchase."""
+    from langchain_core.runnables import RunnableLambda
+
+    from invoice_processor import llm, pipeline
+
+    monkeypatch.setattr(database, "_engine", database._make_engine(f"sqlite:///{tmp_path / 'u.db'}"))
+    database.init_db()
+    monkeypatch.setattr(config, "MY_BUSINESS_NAME", "")
+    prompts = []
+
+    def fake_gemini(prompt):  # stands in for the AI: no guess about direction
+        prompts.append(prompt.to_string())
+        return InvoiceData(
+            vendor_name="Navkar Garments (Sample Co.)", customer_name="Shree Boutique (Sample Co.)",
+            currency="INR", total=74340, category="Inventory", summary="s",
+            line_items=[LineItem(description="Cotton Kurta (S, Indigo)", product="Cotton Kurta",
+                                 quantity=60, amount=51000)],
+        )
+
+    monkeypatch.setattr(llm, "invoice_extractor", lambda: RunnableLambda(fake_gemini))
+    csv = b"vendor,customer,total\nNavkar Garments,Shree Boutique,74340\n"
+
+    assert database.get_business_name("tg:1") is None
+    database.set_business_name("tg:1", " Navkar Garments ")
+    database.set_business_name("tg:2", "Shree Boutique")
+    assert database.get_business_name("tg:1") == "Navkar Garments"
+
+    seller = pipeline.process_invoice("inv.csv", csv, user_id="tg:1")
+    buyer = pipeline.process_invoice("inv.csv", csv, user_id="tg:2")
+    nobody = pipeline.process_invoice("inv.csv", csv, user_id="tg:3")
+    assert (seller["direction"], seller["category"]) == ("sale", None)
+    assert (buyer["direction"], buyer["category"]) == ("purchase", "Inventory")
+    assert nobody["direction"] == "purchase"  # no name set anywhere: the safe default
+    assert "Our business: Navkar Garments" in prompts[0]  # the AI is told whose side we're on
+
+    # Setting the name after uploading re-tags that user's saved invoices, and only theirs.
+    assert database.retag_directions("tg:3", "Navkar Garments") == 1
+    assert database.get_invoice(nobody["id"])["direction"] == "sale"
+    assert database.get_invoice(buyer["id"])["direction"] == "purchase"
+
+    database.set_business_name("tg:1", "")  # clearing falls back to MY_BUSINESS_NAME
+    assert database.get_business_name("tg:1") is None

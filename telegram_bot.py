@@ -49,6 +49,7 @@ HELP = (
     "/tips – AI advice from your numbers (uses 1 AI request)\n"
     "/budget &lt;product&gt; &lt;amount&gt; [YYYY-MM] – set a marketing budget\n"
     "/sale &lt;id&gt; or /purchase &lt;id&gt; – fix whether an invoice is money in or out\n"
+    "/business [name] – set your business name, so invoices you issue count as sales\n"
     "/help – this message"
 )
 
@@ -433,6 +434,37 @@ async def cmd_direction(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
+@restricted
+async def cmd_business(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/business shows your name, /business <name> sets it, /business clear removes it."""
+    user = owner(update)
+    name = " ".join(context.args).strip()
+    if not name:
+        mine = await asyncio.to_thread(database.get_business_name, user)
+        if mine:
+            current = f"Your business: <b>{e(mine)}</b>"
+        elif config.MY_BUSINESS_NAME:
+            current = f"You haven't set one, so the default is used: <b>{e(config.MY_BUSINESS_NAME)}</b>"
+        else:
+            current = "You haven't set one, so every invoice counts as a purchase."
+        await update.message.reply_text(
+            current + "\n\nSet it to the name printed on invoices you send, e.g. "
+            "<code>/business Navkar Garments</code>. Invoices where you're the seller then "
+            "count as sales. <code>/business clear</code> removes it.",
+            parse_mode=ParseMode.HTML,
+        )
+        return
+    if name.lower() == "clear":
+        name = ""
+    await asyncio.to_thread(database.set_business_name, user, name)
+    # Re-check saved invoices against the new name (free: a name match, no AI).
+    changed = await asyncio.to_thread(database.retag_directions, user, name or None)
+    head = f"✅ Your business is now <b>{e(name)}</b>." if name else "✅ Business name cleared."
+    note = (f" {changed} saved invoice{'s' if changed != 1 else ''} changed between sale and purchase."
+            if changed else "")
+    await update.message.reply_text(head + note, parse_mode=ParseMode.HTML)
+
+
 async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE):
     log.error("Unhandled bot error", exc_info=context.error)
 
@@ -455,6 +487,7 @@ def main() -> None:
     app.add_handler(CommandHandler("tips", cmd_tips))
     app.add_handler(CommandHandler("budget", cmd_budget))
     app.add_handler(CommandHandler(["sale", "purchase"], cmd_direction))
+    app.add_handler(CommandHandler("business", cmd_business))
     app.add_handler(CallbackQueryHandler(on_delete_button, pattern=r"^(del:\d+|cancel)$"))
     app.add_handler(MessageHandler(filters.PHOTO, on_photo))
     app.add_handler(MessageHandler(filters.Document.ALL, on_document))
